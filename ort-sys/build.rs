@@ -114,9 +114,14 @@ fn extract_tgz(buf: &[u8], output: &Path) {
 
 #[cfg(feature = "copy-dylibs")]
 fn copy_libraries(lib_dir: &Path, out_dir: &Path) {
-	// get the target directory - we need to place the dlls next to the executable so they can be properly loaded by windows
-	let out_dir = out_dir.ancestors().nth(3).unwrap();
+	// Cargo layouts can add a package-name directory beneath build; do not assume a fixed depth.
+	let out_dir = out_dir
+		.ancestors()
+		.find(|path| path.file_name().is_some_and(|name| name == "build"))
+		.and_then(Path::parent)
+		.unwrap_or_else(|| panic!("Failed to locate Cargo's profile directory from `{}`", out_dir.display()));
 	for out_dir in [out_dir.to_path_buf(), out_dir.join("examples"), out_dir.join("deps")] {
+		std::fs::create_dir_all(&out_dir).unwrap_or_else(|err| panic!("Failed to create library destination `{}`: {err}", out_dir.display()));
 		#[cfg(windows)]
 		let mut copy_fallback = false;
 		#[cfg(not(windows))]
@@ -133,25 +138,22 @@ fn copy_libraries(lib_dir: &Path, out_dir: &Path) {
 			let lib_name = lib_path.file_name().unwrap();
 			let out_path = out_dir.join(lib_name);
 			if out_path.is_symlink() {
-				std::fs::remove_file(&out_path).unwrap();
+				std::fs::remove_file(&out_path).unwrap_or_else(|err| panic!("Failed to remove library symlink `{}`: {err}", out_path.display()));
 			}
 			if !out_path.exists() {
 				#[cfg(windows)]
 				if std::os::windows::fs::symlink_file(&lib_path, &out_path).is_err() {
 					copy_fallback = true;
-					std::fs::copy(&lib_path, &out_path).unwrap();
+					std::fs::copy(&lib_path, &out_path)
+						.unwrap_or_else(|err| panic!("Failed to copy library `{}` to `{}`: {err}", lib_path.display(), out_path.display()));
 				}
 				#[cfg(unix)]
-				std::os::unix::fs::symlink(&lib_path, &out_path).unwrap();
+				std::os::unix::fs::symlink(&lib_path, &out_path)
+					.unwrap_or_else(|err| panic!("Failed to symlink library `{}` to `{}`: {err}", lib_path.display(), out_path.display()));
 			}
 			if !copy_fallback {
 				println!("cargo:rerun-if-changed={}", out_path.to_str().unwrap());
 			}
-		}
-
-		// If we had to fallback to copying files on Windows, break early to avoid copying to 3 different directories
-		if copy_fallback {
-			break;
 		}
 	}
 }
