@@ -153,6 +153,11 @@ fn copy_libraries(lib_dir: &Path, out_dir: &Path) -> Result<(), Box<dyn std::err
 				println!("cargo:rerun-if-changed={}", out_path.display());
 			}
 		}
+
+		// If we had to fallback to copying files on Windows, break early to avoid copying to 3 different directories
+		if copy_fallback {
+			break;
+		}
 	}
 	Ok(())
 }

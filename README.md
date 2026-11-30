@@ -16,7 +16,8 @@
 
 With `copy-dylibs`, runtime libraries are placed in Cargo's profile output directory and its
 `examples` and `deps` subdirectories. Both legacy and package-nested `build` layouts are supported.
-Destination directories are created as needed, including when Windows falls back from symlinks to copying.
+Destination directories are created as needed. When Windows falls back from symlinks to copying,
+only the first destination is populated to avoid duplicating runtime libraries.
 
 ## 🤔 Support
 - [Discord: `#💬｜ort-discussions`](https://discord.gg/uQtsNu2xMa)
