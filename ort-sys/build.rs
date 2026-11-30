@@ -113,49 +113,48 @@ fn extract_tgz(buf: &[u8], output: &Path) {
 }
 
 #[cfg(feature = "copy-dylibs")]
-fn copy_libraries(lib_dir: &Path, out_dir: &Path) {
+fn copy_libraries(lib_dir: &Path, out_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
 	// Cargo layouts can add a package-name directory beneath build; do not assume a fixed depth.
 	let out_dir = out_dir
 		.ancestors()
 		.find(|path| path.file_name().is_some_and(|name| name == "build"))
 		.and_then(Path::parent)
-		.unwrap_or_else(|| panic!("Failed to locate Cargo's profile directory from `{}`", out_dir.display()));
+		.ok_or_else(|| format!("Failed to locate Cargo's profile directory from `{}`", out_dir.display()))?;
 	for out_dir in [out_dir.to_path_buf(), out_dir.join("examples"), out_dir.join("deps")] {
-		std::fs::create_dir_all(&out_dir).unwrap_or_else(|err| panic!("Failed to create library destination `{}`: {err}", out_dir.display()));
+		std::fs::create_dir_all(&out_dir).map_err(|err| format!("Failed to create library destination `{}`: {err}", out_dir.display()))?;
 		#[cfg(windows)]
 		let mut copy_fallback = false;
 		#[cfg(not(windows))]
 		let copy_fallback = false;
 
-		let lib_files = std::fs::read_dir(lib_dir).unwrap_or_else(|_| panic!("Failed to read contents of `{}` (does it exist?)", lib_dir.display()));
-		for lib_file in lib_files.filter(|e| {
-			e.as_ref().ok().is_some_and(|e| {
-				e.file_type().is_ok_and(|e| !e.is_dir()) && [".dll", ".so", ".dylib"].into_iter().any(|v| e.path().to_string_lossy().contains(v))
-			})
-		}) {
-			let lib_file = lib_file.unwrap();
+		let lib_files = std::fs::read_dir(lib_dir).map_err(|err| format!("Failed to read library directory `{}`: {err}", lib_dir.display()))?;
+		for lib_file in lib_files {
+			let lib_file = lib_file?;
 			let lib_path = lib_file.path();
-			let lib_name = lib_path.file_name().unwrap();
-			let out_path = out_dir.join(lib_name);
+			if lib_file.file_type()?.is_dir() || ![".dll", ".so", ".dylib"].into_iter().any(|v| lib_path.to_string_lossy().contains(v)) {
+				continue;
+			}
+			let out_path = out_dir.join(lib_file.file_name());
 			if out_path.is_symlink() {
-				std::fs::remove_file(&out_path).unwrap_or_else(|err| panic!("Failed to remove library symlink `{}`: {err}", out_path.display()));
+				std::fs::remove_file(&out_path).map_err(|err| format!("Failed to remove library symlink `{}`: {err}", out_path.display()))?;
 			}
 			if !out_path.exists() {
 				#[cfg(windows)]
 				if std::os::windows::fs::symlink_file(&lib_path, &out_path).is_err() {
 					copy_fallback = true;
 					std::fs::copy(&lib_path, &out_path)
-						.unwrap_or_else(|err| panic!("Failed to copy library `{}` to `{}`: {err}", lib_path.display(), out_path.display()));
+						.map_err(|err| format!("Failed to copy library `{}` to `{}`: {err}", lib_path.display(), out_path.display()))?;
 				}
 				#[cfg(unix)]
 				std::os::unix::fs::symlink(&lib_path, &out_path)
-					.unwrap_or_else(|err| panic!("Failed to symlink library `{}` to `{}`: {err}", lib_path.display(), out_path.display()));
+					.map_err(|err| format!("Failed to symlink library `{}` to `{}`: {err}", lib_path.display(), out_path.display()))?;
 			}
 			if !copy_fallback {
-				println!("cargo:rerun-if-changed={}", out_path.to_str().unwrap());
+				println!("cargo:rerun-if-changed={}", out_path.display());
 			}
 		}
 	}
+	Ok(())
 }
 
 fn add_search_dir<P: AsRef<Path>>(base: P) {
@@ -541,9 +540,13 @@ fn prepare_libort_dir() -> (PathBuf, bool) {
 				{
 					let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
 					if base_lib_dir.join("lib").is_dir() {
-						copy_libraries(&base_lib_dir.join("lib"), &out_dir);
+						if let Err(err) = copy_libraries(&base_lib_dir.join("lib"), &out_dir) {
+							panic!("Failed to stage runtime libraries: {err}");
+						}
 					} else if base_lib_dir.join(&profile).is_dir() {
-						copy_libraries(&base_lib_dir.join(profile), &out_dir);
+						if let Err(err) = copy_libraries(&base_lib_dir.join(profile), &out_dir) {
+							panic!("Failed to stage runtime libraries: {err}");
+						}
 					}
 				}
 			}
@@ -633,7 +636,9 @@ fn prepare_libort_dir() -> (PathBuf, bool) {
 			#[cfg(feature = "copy-dylibs")]
 			{
 				let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
-				copy_libraries(&lib_dir.join("lib"), &out_dir);
+				if let Err(err) = copy_libraries(&lib_dir.join("lib"), &out_dir) {
+					panic!("Failed to stage runtime libraries: {err}");
+				}
 			}
 
 			(lib_dir, true)
