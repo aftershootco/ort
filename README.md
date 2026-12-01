@@ -14,6 +14,11 @@
 - [Examples](https://github.com/pykeio/ort/tree/main/examples)
 - [Migrating from v1.x to v2.0](https://ort.pyke.io/migrating/v2)
 
+With `copy-dylibs`, runtime libraries are placed in Cargo's profile output directory and its
+`examples` and `deps` subdirectories. Both legacy and package-nested `build` layouts are supported.
+Destination directories are created as needed. When Windows falls back from symlinks to copying,
+only the first destination is populated to avoid duplicating runtime libraries.
+
 ## 🤔 Support
 - [Discord: `#💬｜ort-discussions`](https://discord.gg/uQtsNu2xMa)
 - [GitHub Discussions](https://github.com/pykeio/ort/discussions)
