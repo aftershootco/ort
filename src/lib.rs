@@ -124,11 +124,30 @@ pub fn info() -> &'static str {
 	unsafe { CStr::from_ptr(str) }.to_str().expect("invalid build info string")
 }
 
-struct ApiPointer(NonNull<ort_sys::OrtApi>);
+struct ApiPointer(NonNull<ort_sys::OrtApi>, bool);
 unsafe impl Send for ApiPointer {}
 unsafe impl Sync for ApiPointer {}
 
 static G_ORT_API: OnceLock<ApiPointer> = OnceLock::new();
+
+#[cfg(not(feature = "alternative-backend"))]
+fn api_base() -> &'static ort_sys::OrtApiBase {
+	unsafe {
+		#[cfg(feature = "load-dynamic")]
+		let getter: libloading::Symbol<unsafe extern "system" fn() -> *const ort_sys::OrtApiBase> = lib_handle()
+			.get(b"OrtGetApiBase")
+			.expect("`OrtGetApiBase` must be present in ONNX Runtime dylib");
+		#[cfg(not(feature = "load-dynamic"))]
+		let getter = ort_sys::OrtGetApiBase;
+
+		getter().as_ref().expect("Failed to initialize ORT API base")
+	}
+}
+
+pub(crate) fn supports_compile_api_v23() -> bool {
+	api();
+	G_ORT_API.get().is_some_and(|api| api.1)
+}
 
 /// Returns a reference to the global [`ort_sys::OrtApi`] object.
 ///
@@ -148,22 +167,17 @@ pub fn api() -> &'static ort_sys::OrtApi {
 	#[cfg(not(feature = "alternative-backend"))]
 	let ptr = G_ORT_API
 		.get_or_init(|| {
+			let base = api_base();
+			let version_string = unsafe { CStr::from_ptr((base.GetVersionString)()) }.to_string_lossy();
+			let mut version = version_string.split('.');
+			let major = version.next();
+			let lib_minor_version = version.next().and_then(|x| x.parse::<u32>().ok()).unwrap_or(0);
 			#[cfg(feature = "load-dynamic")]
-			unsafe {
+			{
 				use core::cmp::Ordering;
 
-				let dylib = lib_handle();
-				let base_getter: libloading::Symbol<unsafe extern "C" fn() -> *const ort_sys::OrtApiBase> = dylib
-					.get(b"OrtGetApiBase")
-					.expect("`OrtGetApiBase` must be present in ONNX Runtime dylib");
-				let base: *const ort_sys::OrtApiBase = base_getter();
-				assert!(!base.is_null());
-
-				let version_string = ((*base).GetVersionString)();
-				let version_string = CStr::from_ptr(version_string).to_string_lossy();
 				crate::info!("Loaded ONNX Runtime dylib with version '{version_string}'");
 
-				let lib_minor_version = version_string.split('.').nth(1).map_or(0, |x| x.parse::<u32>().unwrap_or(0));
 				match lib_minor_version.cmp(&MINOR_VERSION) {
 					Ordering::Less => panic!(
 						"ort {} is not compatible with the ONNX Runtime binary found at `{}`; expected GetVersionString to return '1.{MINOR_VERSION}.x', but got '{version_string}'",
@@ -177,16 +191,9 @@ pub fn api() -> &'static ort_sys::OrtApi {
 					),
 					Ordering::Equal => {}
 				};
-				let api: *const ort_sys::OrtApi = ((*base).GetApi)(ort_sys::ORT_API_VERSION);
-				ApiPointer(NonNull::new(api.cast_mut()).expect("Failed to initialize ORT API"))
 			}
-			#[cfg(not(feature = "load-dynamic"))]
-			unsafe {
-				let base: *const ort_sys::OrtApiBase = ort_sys::OrtGetApiBase();
-				assert!(!base.is_null());
-				let api: *const ort_sys::OrtApi = ((*base).GetApi)(ort_sys::ORT_API_VERSION);
-				ApiPointer(NonNull::new(api.cast_mut()).expect("Failed to initialize ORT API"))
-			}
+			let api = unsafe { (base.GetApi)(ort_sys::ORT_API_VERSION) };
+			ApiPointer(NonNull::new(api.cast_mut()).expect("Failed to initialize ORT API"), major == Some("1") && lib_minor_version >= 23)
 		})
 		.0;
 	unsafe { ptr.as_ref() }
@@ -200,7 +207,7 @@ pub fn api() -> &'static ort_sys::OrtApi {
 /// Returns `true` if successful (i.e. no API has been set up to this point). This function will not override the API if
 /// one was already set.
 pub fn set_api(api: ort_sys::OrtApi) -> bool {
-	G_ORT_API.try_insert_with(|| ApiPointer(unsafe { NonNull::new_unchecked(Box::leak(Box::new(api))) }))
+	G_ORT_API.try_insert_with(|| ApiPointer(NonNull::from(Box::leak(Box::new(api))), false))
 }
 
 /// Trait to access raw pointers from safe types which wrap unsafe [`ort_sys`] types.

@@ -14,7 +14,7 @@ use crate::{
 	error::{Error, Result},
 	memory::Allocator,
 	ortsys,
-	session::builder::SessionBuilder,
+	session::builder::{GraphOptimizationLevel, SessionBuilder},
 	util::OnceLock
 };
 
@@ -96,6 +96,21 @@ impl<'i> ModelCompiler<'i> {
 				enable
 			)?
 		];
+		Ok(self)
+	}
+
+	/// Sets the graph optimization level used during compilation (disabled by default).
+	/// Requires ONNX Runtime 1.23 or newer.
+	pub fn with_optimization_level(self, opt_level: GraphOptimizationLevel) -> Result<Self> {
+		if !crate::supports_compile_api_v23() {
+			return Err(Error::new("Setting the compilation optimization level requires ONNX Runtime 1.23 or newer."));
+		}
+
+		// SAFETY: The active native runtime advertises the extended table. Use the original
+		// pointer from ORT, not a pointer derived from a reference to the shorter table.
+		let api = ortsys![unsafe GetCompileApi()].cast::<ort_sys::OrtCompileApiV23>();
+		let api = unsafe { api.as_ref() }.ok_or_else(|| Error::new("The Compile API is not supported with this backend."))?;
+		unsafe { crate::error::status_to_result((api.ModelCompilationOptions_SetGraphOptimizationLevel)(self.ptr.as_ptr(), opt_level.into())) }?;
 		Ok(self)
 	}
 
