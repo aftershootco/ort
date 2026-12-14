@@ -1,4 +1,4 @@
-use alloc::string::ToString;
+use alloc::string::{String, ToString};
 
 use super::{ExecutionProvider, ExecutionProviderOptions, RegisterError};
 use crate::{error::Result, session::builder::SessionBuilder};
@@ -74,12 +74,20 @@ impl QNNContextPriority {
 
 #[derive(Debug, Default, Clone)]
 pub struct QNNExecutionProvider {
-	options: ExecutionProviderOptions
+	options: ExecutionProviderOptions,
+	provider_library_path: Option<String>
 }
 
 super::impl_ep!(arbitrary; QNNExecutionProvider);
 
 impl QNNExecutionProvider {
+	/// Load the QNN execution provider from a shared library rather than the built-in provider.
+	#[must_use]
+	pub fn with_provider_library_path(mut self, path: impl ToString) -> Self {
+		self.provider_library_path = Some(path.to_string());
+		self
+	}
+
 	/// The file path to QNN backend library. On Linux/Android, this is `libQnnCpu.so` to use the CPU backend,
 	/// or `libQnnHtp.so` to use the accelerated backend.
 	#[must_use]
@@ -190,6 +198,28 @@ impl ExecutionProvider for QNNExecutionProvider {
 			use crate::{AsPointer, ortsys};
 
 			let ffi_options = self.options.to_ffi();
+			if let Some(library_path) = &self.provider_library_path {
+				use core::{ffi::CStr, ptr, slice};
+				let environment = crate::environment::get_environment()?;
+				environment.register_execution_provider_library(self.name(), library_path)?;
+				let mut devices = ptr::null();
+				let mut count = 0;
+				ortsys![unsafe GetEpDevices(environment.ptr(), &mut devices, &mut count)?];
+				if devices.is_null() || count == 0 {
+					return Err(crate::Error::new("No devices exposed by the QNN execution provider library").into());
+				}
+				// Match the plugin's device by EP name (ORT reports it as an NPU); `backend_path` still selects the HTP or GPU backend.
+				let device = unsafe { slice::from_raw_parts(devices, count) }
+					.iter()
+					.copied()
+					.find(|device| unsafe { CStr::from_ptr((crate::api().EpDevice_EpName)(*device)) }.to_bytes() == self.name().as_bytes())
+					.ok_or_else(|| crate::Error::new("QNN execution provider device is unavailable"))?;
+				ortsys![unsafe SessionOptionsAppendExecutionProvider_V2(
+					session_builder.ptr_mut(), environment.ptr().cast_mut(), &device, 1,
+					ffi_options.key_ptrs(), ffi_options.value_ptrs(), ffi_options.len()
+				)?];
+				return Ok(());
+			}
 			ortsys![unsafe SessionOptionsAppendExecutionProvider(
 				session_builder.ptr_mut(),
 				c"QNN".as_ptr().cast::<core::ffi::c_char>(),

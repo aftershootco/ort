@@ -759,6 +759,20 @@ pub struct OrtCompileApi {
 		unsafe extern "system" fn(model_compile_options: *mut OrtModelCompilationOptions, embed_ep_context_in_model: bool) -> OrtStatusPtr,
 	pub CompileModel: unsafe extern "system" fn(env: *const OrtEnv, model_options: *const OrtModelCompilationOptions) -> OrtStatusPtr
 }
+
+/// Extended Compile API table available with ONNX Runtime 1.23 and newer.
+#[repr(C)]
+pub struct OrtCompileApiV23 {
+	pub base: OrtCompileApi,
+	pub ModelCompilationOptions_SetFlags: unsafe extern "system" fn(model_compile_options: *mut OrtModelCompilationOptions, flags: u32) -> OrtStatusPtr,
+	pub ModelCompilationOptions_SetEpContextBinaryInformation: unsafe extern "system" fn(
+		model_compile_options: *mut OrtModelCompilationOptions,
+		output_directory: *const ortchar,
+		model_name: *const ortchar
+	) -> OrtStatusPtr,
+	pub ModelCompilationOptions_SetGraphOptimizationLevel:
+		unsafe extern "system" fn(model_compile_options: *mut OrtModelCompilationOptions, graph_optimization_level: GraphOptimizationLevel) -> OrtStatusPtr
+}
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct OrtEpApi {
