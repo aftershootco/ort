@@ -112,6 +112,7 @@ pub fn get_environment() -> Result<&'static Environment> {
 	})
 }
 
+#[derive(Debug)]
 pub struct GlobalThreadPoolOptions {
 	ptr: *mut ort_sys::OrtThreadingOptions,
 	thread_manager: Option<Box<dyn Any>>
