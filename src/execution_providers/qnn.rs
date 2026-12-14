@@ -1,26 +1,5 @@
 use alloc::string::{String, ToString};
 
-/// QNN backend selected independently of the device descriptor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum QNNBackendType {
-	/// QNN CPU backend.
-	Cpu,
-	/// QNN GPU backend.
-	Gpu,
-	/// QNN HTP/NPU backend.
-	Htp
-}
-
-impl QNNBackendType {
-	fn as_str(self) -> &'static str {
-		match self {
-			Self::Cpu => "cpu",
-			Self::Gpu => "gpu",
-			Self::Htp => "htp"
-		}
-	}
-}
-
 use super::{ExecutionProvider, ExecutionProviderOptions, RegisterError};
 use crate::{error::Result, session::builder::SessionBuilder};
 
@@ -106,13 +85,6 @@ impl QNNExecutionProvider {
 	#[must_use]
 	pub fn with_provider_library_path(mut self, path: impl ToString) -> Self {
 		self.provider_library_path = Some(path.to_string());
-		self
-	}
-
-	/// Select the QNN SDK backend; do not combine this with `backend_path`.
-	#[must_use]
-	pub fn with_backend_type(mut self, backend: QNNBackendType) -> Self {
-		self.options.set("backend_type", backend.as_str());
 		self
 	}
 
@@ -236,7 +208,7 @@ impl ExecutionProvider for QNNExecutionProvider {
 				if devices.is_null() || count == 0 {
 					return Err(crate::Error::new("No devices exposed by the QNN execution provider library").into());
 				}
-				// ORT 1.22 describes the Qualcomm device as NPU; backend_type selects GPU execution.
+				// Match the plugin's device by EP name (ORT reports it as an NPU); `backend_path` still selects the HTP or GPU backend.
 				let device = unsafe { slice::from_raw_parts(devices, count) }
 					.iter()
 					.copied()
